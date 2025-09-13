@@ -1,13 +1,9 @@
 <template>
   <div class="main-label-manager">
     <div class="mlm-header">
-      <input
-        v-model="search"
-        class="mlm-search"
-        type="text"
-        placeholder="搜索标签…"
-      />
+      <input v-model="search" class="mlm-search" type="text" placeholder="搜索标签…" />
       <button class="mlm-add" @click="createNew">+ 新建标签</button>
+
       <div class="mlm-grid">
         <button class="mlm-sort" @click="toggleTimeSort">
           按时间 {{ sortTimeDesc ? '后→先' : '先→后' }}
@@ -24,17 +20,37 @@
       <div
         v-for="item in sortedList"
         :key="item.id"
-        :class="['mlm-item', { active: item.id === internalSelectedId }]"
+        :class="['mlm-item', { active: item.id === internalSelectedId, pinned: !!item.pinned, highlighted: !!item.highlighted }]"
         @click="selectItem(item)"
         :title="item.updatedAt ? formatTime(item.updatedAt) : ''"
       >
-        <span class="mlm-name">{{ item.name }}</span>
+        <div class="mlm-item-main">
+          <span v-if="item.pinned" class="pin-badge">[置顶]</span>
+          <span class="mlm-name">{{ item.name }}</span>
+        </div>
+
+        <div class="mlm-item-actions">
+          <!-- 置顶：向上箭头（粗实心） -->
+          <button :class="['mini-btn','pin',{active:item.pinned}]"
+                  :title="item.pinned ? '取消置顶' : '置顶'"
+                  @click.stop="togglePin(item)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M4 14h4v6h8v-6h4L12 4 4 14z"/>
+            </svg>
+          </button>
+
+          <!-- 高亮：实心星星 -->
+          <button :class="['mini-btn','highlight',{active:item.highlighted}]"
+                  :title="item.highlighted ? '取消高亮' : '高亮'"
+                  @click.stop="toggleHighlight(item)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M12 17.27L18.18 21 16.54 13.97 22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
-
-    <!-- 原底部操作区已上移到新建按钮下方 -->
   </div>
-  
 </template>
 
 <script setup>
@@ -42,38 +58,25 @@ import { ref, computed, watch, onMounted, defineExpose } from 'vue'
 
 const STORAGE_KEY = 'weilin_prompt_ui_main_labels_v1'
 
-// 选中项由内部维护，也允许父组件通过 props 设置初始选中
-const props = defineProps({
-  selectedId: { type: String, default: null }
-})
-
+const props = defineProps({ selectedId: { type: String, default: null } })
 const emit = defineEmits(['select'])
 
 const search = ref('')
-const items = ref([]) // { id, name, content, createdAt, updatedAt }
+const items = ref([]) // { id, name, content, createdAt, updatedAt, pinned, highlighted }
 const internalSelectedId = ref(props.selectedId)
 
 onMounted(() => {
   load()
-  // 如果没有任何标签，创建一个默认的示例
   if (items.value.length === 0) {
     const id = genId()
-    items.value.push({
-      id,
-      name: '示例标签',
-      content: '',
-      createdAt: Date.now(),
-      updatedAt: Date.now()
-    })
+    items.value.push({ id, name: '示例标签', content: '', createdAt: Date.now(), updatedAt: Date.now(), pinned: false, highlighted: false })
     save()
     internalSelectedId.value = id
     emit('select', getById(id))
   }
 })
 
-watch(() => props.selectedId, (v) => {
-  internalSelectedId.value = v
-})
+watch(() => props.selectedId, (v) => { internalSelectedId.value = v })
 
 const sortTimeDesc = ref(true)
 const sortNameAsc = ref(true)
@@ -82,12 +85,9 @@ const sortMode = ref('time') // 'time' | 'name'
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q) return items.value
-  return items.value.filter(i =>
-    (i.name || '').toLowerCase().includes(q)
-  )
+  return items.value.filter(i => (i.name || '').toLowerCase().includes(q))
 })
 
-// 新的排序逻辑：根据 sortMode 决定按时间或名称排序
 const sortedList = computed(() => {
   const arr = [...filtered.value]
 
@@ -105,7 +105,11 @@ const sortedList = computed(() => {
     return cmp
   }
 
+  const groupWeight = (x) => (x.pinned ? 0 : x.highlighted ? 1 : 2)
+
   arr.sort((a, b) => {
+    const gw = groupWeight(a) - groupWeight(b)
+    if (gw !== 0) return gw
     if (sortMode.value === 'name') {
       const n = cmpName(a, b)
       if (n !== 0) return n
@@ -119,51 +123,31 @@ const sortedList = computed(() => {
   return arr
 })
 
-const sortedAndFiltered = computed(() => {
-  const arr = [...filtered.value]
-  // 使用创建时间进行“按时间”排序，编辑不会改变顺序
-  arr.sort((a, b) => {
-    // 时间排序（使用 createdAt）
-    if (a.createdAt !== b.createdAt) {
-      return sortTimeDesc.value ? (b.createdAt - a.createdAt) : (a.createdAt - b.createdAt)
-    }
-    // 名称排序作为次序
-    const na = (a.name || '').toLowerCase()
-    const nb = (b.name || '').toLowerCase()
-    if (na === nb) return 0
-    return sortNameAsc.value ? (na < nb ? -1 : 1) : (na > nb ? -1 : 1)
-  })
-  return arr
-})
-
 const current = computed(() => getById(internalSelectedId.value))
 
-function genId() {
-  return 'mlm_' + Math.random().toString(36).slice(2) + '_' + Date.now()
-}
+function genId() { return 'mlm_' + Math.random().toString(36).slice(2) + '_' + Date.now() }
 
 function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     const arr = raw ? JSON.parse(raw) : []
-    // 兼容旧数据，补齐创建/更新时间
     items.value = arr.map(i => ({
-      ...i,
-      createdAt: i?.createdAt ?? i?.updatedAt ?? Date.now(),
-      updatedAt: i?.updatedAt ?? i?.createdAt ?? Date.now(),
+      id: i.id ?? genId(),
+      name: i.name ?? '未命名',
+      content: i.content ?? '',
+      createdAt: i.createdAt ?? i.updatedAt ?? Date.now(),
+      updatedAt: i.updatedAt ?? i.createdAt ?? Date.now(),
+      pinned: !!i.pinned,
+      highlighted: !!i.highlighted,
     }))
-  } catch (e) {
+  } catch {
     items.value = []
   }
 }
 
-function save() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items.value))
-}
+function save() { localStorage.setItem(STORAGE_KEY, JSON.stringify(items.value)) }
 
-function getById(id) {
-  return items.value.find(i => i.id === id) || null
-}
+function getById(id) { return items.value.find(i => i.id === id) || null }
 
 function selectItem(item) {
   internalSelectedId.value = item.id
@@ -174,7 +158,7 @@ function createNew() {
   const name = window.prompt('新建标签名称：', '')
   if (!name) return
   const id = genId()
-  const obj = { id, name: name.trim(), content: '', createdAt: Date.now(), updatedAt: Date.now() }
+  const obj = { id, name: name.trim(), content: '', createdAt: Date.now(), updatedAt: Date.now(), pinned: false, highlighted: false }
   items.value.unshift(obj)
   save()
   internalSelectedId.value = id
@@ -207,21 +191,17 @@ function deleteSelected() {
   }
 }
 
-function toggleTimeSort() {
-  sortMode.value = 'time'
-  sortTimeDesc.value = !sortTimeDesc.value
-}
-function toggleNameSort() {
-  sortMode.value = 'name'
-  sortNameAsc.value = !sortNameAsc.value
-}
+function toggleTimeSort() { sortMode.value = 'time'; sortTimeDesc.value = !sortTimeDesc.value }
+function toggleNameSort() { sortMode.value = 'name'; sortNameAsc.value = !sortNameAsc.value }
+
+function togglePin(item) { item.pinned = !item.pinned; item.updatedAt = Date.now(); save() }
+function toggleHighlight(item) { item.highlighted = !item.highlighted; item.updatedAt = Date.now(); save() }
 
 function updateSelectedContent(newContent) {
   const n = current.value
   if (!n) return
   n.content = newContent ?? ''
   n.updatedAt = Date.now()
-  // 轻量防抖：延迟写入
   clearTimeout(updateTimer)
   updateTimer = setTimeout(() => save(), 400)
 }
@@ -249,10 +229,9 @@ defineExpose({ updateSelectedContent })
   padding: 10px 8px;
   border-right: 1px solid var(--weilin-prompt-ui-border-color);
   background: var(--weilin-prompt-ui-primary-bg);
-  /* 独立滚动布局的关键：限制整体高度并让列表内部滚动 */
   height: 100%;
-  max-height: calc(100vh - var(--weilin-left-panel-offset, 100px)); /* 预留顶部窗口标题/边距，可按需调整 */
-  overflow: hidden; /* 防止随列表增长而拉长整体页面 */
+  max-height: calc(100vh - var(--weilin-left-panel-offset, 100px));
+  overflow: hidden;
 }
 
 .mlm-header {
@@ -290,64 +269,136 @@ defineExpose({ updateSelectedContent })
 
 .mlm-list {
   margin-top: 8px;
-  /* 固定可视高度约 15 行（每行约 48px: 36 高度 + 12 间距）*/
-  max-height: var(--weilin-main-label-list-max-height, 720px); /* 48 * 15 */
-  flex: 0 0 auto; /* 不占满剩余高度，超过时在内部滚动 */
+  max-height: var(--weilin-main-label-list-max-height, 720px);
+  flex: 0 0 auto;
   overflow-y: auto;
   padding-right: 4px;
 }
-.mlm-list::-webkit-scrollbar {
-  width: 6px;
-}
+.mlm-list::-webkit-scrollbar { width: 6px; }
 .mlm-list::-webkit-scrollbar-thumb {
   background: var(--weilin-prompt-ui-scrollbar-thumb);
   border-radius: 3px;
 }
 
+/* ========== 列表项样式 ========== */
 .mlm-item {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   min-height: 36px;
-  padding: 6px 10px;
+  padding: 8px 10px;
   margin: 6px 0;
   background: var(--weilin-prompt-ui-secondary-bg);
   color: var(--weilin-prompt-ui-primary-text);
-  border-radius: 6px;
-  cursor: pointer;
+  border-radius: 8px;
   border: 1px solid var(--weilin-prompt-ui-border-color);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.mlm-item:hover {
+  background: color-mix(in srgb, var(--weilin-prompt-ui-secondary-bg) 92%, #fff 8%);
 }
 .mlm-item.active {
-  outline: 2px solid var(--weilin-prompt-ui-primary-color);
-}
-.mlm-name {
-  font-size: 13px;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--weilin-prompt-ui-primary-color) 35%, transparent);
 }
 
-.mlm-sort {
-  height: 32px;
-  font-size: 12px;
-  border: 1px solid var(--weilin-prompt-ui-border-color);
-  background: var(--weilin-prompt-ui-button-bg);
-  color: var(--weilin-prompt-ui-button-text);
-  border-radius: 4px;
-  width: 100%;
-  cursor: pointer;
+/* 高亮行：柔和底色 + 左侧色条 */
+.mlm-item.highlighted {
+  background: color-mix(in srgb, var(--weilin-prompt-ui-secondary-bg) 92%, var(--weilin-prompt-ui-primary-color) 8%);
+  border-left: 4px solid var(--weilin-prompt-ui-primary-color);
 }
+
+/* 置顶行：保留色条，底色保持正常 */
+.mlm-item.pinned {
+  background: var(--weilin-prompt-ui-secondary-bg) !important;
+  border-left: 4px solid #d89614;
+}
+
+.mlm-item-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.mlm-name {
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.pin-badge {
+  color: #d89614;
+  border: 1px solid color-mix(in srgb, #d89614 40%, transparent);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 12px;
+  background: color-mix(in srgb, #d89614 12%, transparent);
+}
+
+.mlm-item-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ========== 操作按钮样式 ========== */
+.mini-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #000;        /* 黑色外框 */
+  background: transparent;       /* 默认透明底 */
+  border-radius: 8px;
+  color: #fff;                   /* 默认白色图标 */
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+.mini-btn:hover { background: rgba(255,255,255,0.06); }
+.mini-btn:active { transform: translateY(1px); }
+.mini-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, #fff 50%, transparent);
+  outline-offset: 2px;
+}
+.mini-btn svg { width: 18px; height: 18px; }
+
+/* 激活态：置顶黄底白图标，高亮蓝底白图标 */
+.mini-btn.pin.active {
+  background: #d89614;
+  border-color: #d89614;
+  color: #000;
+}
+.mini-btn.highlight.active {
+  background: var(--weilin-prompt-ui-primary-color);
+  border-color: var(--weilin-prompt-ui-primary-color);
+  color: #000;
+}
+
+/* ========== 排序/编辑/删除按钮 ========== */
+.mlm-sort,
 .mlm-edit,
 .mlm-delete {
   height: 32px;
-  border-radius: 4px;
-  border: 1px solid var(--weilin-prompt-ui-border-color);
-  background: var(--weilin-prompt-ui-button-bg);
-  color: var(--weilin-prompt-ui-button-text);
   width: 100%;
-  cursor: pointer;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--weilin-prompt-ui-border-color) 70%, transparent);
+  background: color-mix(in srgb, var(--weilin-prompt-ui-button-bg) 90%, #000 10%);
+  color: var(--weilin-prompt-ui-button-text);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.mlm-sort:hover,
+.mlm-edit:hover,
+.mlm-delete:hover {
+  background: color-mix(in srgb, var(--weilin-prompt-ui-button-bg) 80%, #fff 20%);
 }
 .mlm-delete {
-  background: #a52a2a20;
   color: #ff6b6b;
+  background: color-mix(in srgb, #ff6b6b 10%, transparent);
+  border-color: color-mix(in srgb, #ff6b6b 30%, transparent);
 }
-
 .mlm-grid button:disabled {
   cursor: not-allowed;
   opacity: 0.7;
